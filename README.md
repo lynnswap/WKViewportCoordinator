@@ -5,7 +5,7 @@ Adjust a `WKWebView`'s page layout for UIKit safe areas, native bars, and the ke
 ## Requirements
 
 - iOS 18.4+
-- Swift 6.3+
+- Swift 6.4+
 
 In Xcode, add `https://github.com/lynnswap/WKViewportCoordinator` as a package dependency and select the `WKViewportCoordinator` product.
 
@@ -58,3 +58,23 @@ The [DocC guides and API reference](https://lynnswap.github.io/WKViewportCoordin
 - [Migrating from v0.9.x](https://lynnswap.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/migratingfrom09)
 
 The package uses undocumented WebKit APIs internally. See the compatibility notes in [Adding a web view](https://lynnswap.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/addingawebview).
+
+## Testing
+
+CI runs the package tests and MiniBrowser self-test on iOS 27. It also runs them
+on iOS 18.4 or later and iOS 26 when the runner image has those runtimes installed.
+Missing older runtimes are reported in the workflow summary. Automatic provisioning
+on Xcode 27 images is tracked in [#56](https://github.com/lynnswap/WKViewportCoordinator/issues/56)
+for iOS 18 and [#57](https://github.com/lynnswap/WKViewportCoordinator/issues/57) for iOS 26.
+
+On a host with the iOS 18.6 runtime and an iPhone 16 Simulator installed, run:
+
+```sh
+xcodebuild test -workspace WKViewportCoordinator.xcworkspace \
+  -scheme WKViewportCoordinator \
+  -destination 'platform=iOS Simulator,name=iPhone 16,OS=18.6' \
+  -only-testing:WKViewportCoordinatorTests
+```
+
+On a host with the iOS 26.5 runtime and an iPhone 17 Simulator installed, use the
+same command with `-destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5'`.

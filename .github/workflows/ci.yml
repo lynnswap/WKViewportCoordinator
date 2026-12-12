@@ -28,24 +28,22 @@ jobs:
       matrix:
         include:
           - name: iOS 18 latest
-            runner: macos-26
-            xcode_major: '26'
+            runner: xcode-27
+            xcode_major: '27'
             ios_major: '18'
-            runtime_version: '18.6'
             timeout_minutes: 30
-            # iOS 18 test preparation stalled with early boot; let xcodebuild start it.
             preboot: false
           - name: iOS 26 latest
-            runner: macos-26
-            xcode_major: '26'
+            runner: xcode-27
+            xcode_major: '27'
             ios_major: '26'
-            timeout_minutes: 20
+            timeout_minutes: 30
             preboot: true
           - name: iOS 27 latest
             runner: xcode-27
             xcode_major: '27'
             ios_major: '27'
-            timeout_minutes: 20
+            timeout_minutes: 30
             preboot: true
     runs-on: ${{ matrix.runner }}
     env:
@@ -90,73 +88,17 @@ jobs:
           puts "Resolved Xcode: #{selected}"
           RUBY
 
-      - name: Install requested iOS Simulator runtime
-        if: matrix.runtime_version != ''
-        env:
-          IOS_RUNTIME_VERSION: ${{ matrix.runtime_version }}
-        run: |
-          ruby <<'RUBY'
-          require "json"
+      - name: Check installed older iOS runtime availability in this job
+        if: matrix.ios_major != '27'
+        id: older-runtime
+        run: python3 .github/scripts/simulator.py runtime-availability
 
-          version = ENV.fetch("IOS_RUNTIME_VERSION")
-          identifier = "com.apple.CoreSimulator.SimRuntime.iOS-#{version.tr(".", "-")}"
-          runtimes = JSON.parse(`xcrun simctl list runtimes --json`).fetch("runtimes")
-          installed = runtimes.any? do |runtime|
-            runtime["identifier"] == identifier && runtime["isAvailable"]
-          end
-
-          if installed
-            puts "iOS #{version} Simulator runtime is already available"
-          else
-            # Older runtimes use the Universal download; do not request arm64-only.
-            abort("Failed to install iOS #{version} Simulator runtime") unless system(
-              "xcodebuild", "-downloadPlatform", "iOS", "-buildVersion", version
-            )
-          end
-          RUBY
-
-      - name: Resolve latest iOS simulator
-        run: |
-          ruby <<'RUBY'
-          require "json"
-
-          ios_major = ENV.fetch("IOS_MAJOR")
-          devices = JSON.parse(`xcrun simctl list devices available --json`).fetch("devices")
-          matches = []
-
-          devices.each do |runtime, runtime_devices|
-            next unless runtime =~ /SimRuntime\.iOS-(\d+(?:-\d+)*)$/
-
-            version = Regexp.last_match(1).tr("-", ".")
-            next unless version.split(".").first == ios_major
-
-            available_devices = runtime_devices.select do |device|
-              device.fetch("isAvailable", true) && device["state"] == "Shutdown"
-            end
-            preferred_devices = available_devices.select { |device| device["name"].start_with?("iPhone") }
-            selected_devices = preferred_devices.empty? ? available_devices : preferred_devices
-
-            selected_devices.each do |device|
-              matches << [version.split(".").map(&:to_i), version, device.fetch("name"), device.fetch("udid")]
-            end
-          end
-
-          if matches.empty?
-            warn "No available Shutdown iOS #{ios_major}.x simulator found"
-            system("xcrun simctl list devices available")
-            exit 1
-          end
-
-          _, version, device_name, udid = matches.max_by { |components, _, _, _| components }
-          File.open(ENV.fetch("GITHUB_ENV"), "a") do |env|
-            env.puts "DESTINATION=platform=iOS Simulator,id=#{udid}"
-            env.puts "SIMULATOR_UDID=#{udid}"
-            env.puts "RESOLVED_IOS_VERSION=#{version}"
-          end
-          puts "Resolved simulator: #{device_name} iOS #{version} (#{udid})"
-          RUBY
+      - name: Create a Simulator for the latest installed runtime
+        if: matrix.ios_major == '27' || steps.older-runtime.outputs.available == 'true'
+        run: python3 .github/scripts/simulator.py resolve
 
       - name: Show test environment
+        if: matrix.ios_major == '27' || steps.older-runtime.outputs.available == 'true'
         run: |
           xcodebuild -version
           xcodebuild -showsdks
@@ -164,6 +106,7 @@ jobs:
           echo "Resolved iOS: ${RESOLVED_IOS_VERSION}"
 
       - name: Configure Simulator keyboard
+        if: matrix.ios_major == '27' || steps.older-runtime.outputs.available == 'true'
         run: |
           # Keyboard viewport checks require the software keyboard regardless of runner host state.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
@@ -172,9 +115,11 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_simulator.py'
 
       - name: Prepare the test Simulator
+        if: matrix.ios_major == '27' || steps.older-runtime.outputs.available == 'true'
         run: python3 .github/scripts/simulator.py prepare ${{ matrix.preboot && '--preboot' || '' }}
 
       - name: Run package tests
+        if: matrix.ios_major == '27' || steps.older-runtime.outputs.available == 'true'
         run: |
           DERIVED_DATA_PATH="${RUNNER_TEMP}/DerivedData"
           xcodebuild test \
@@ -187,6 +132,7 @@ jobs:
             -only-testing:WKViewportCoordinatorTests
 
       - name: Run MiniBrowser self-test
+        if: matrix.ios_major == '27' || steps.older-runtime.outputs.available == 'true'
         run: |
           DERIVED_DATA_PATH="${RUNNER_TEMP}/DerivedData"
           xcodebuild build \
