@@ -148,6 +148,18 @@ jobs:
         if: matrix.ios_major != '18' || steps.legacy-runtime.outputs.available == 'true'
         run: python3 .github/scripts/simulator.py prepare ${{ matrix.preboot && '--preboot' || '' }}
 
+      - name: Show installed iOS 26 runtime and destinations
+        if: matrix.ios_major == '26'
+        run: |
+          echo "Developer directory: ${DEVELOPER_DIR}"
+          xcrun --find simctl
+          xcrun simctl list runtimes --json
+          xcrun simctl list devices --json
+          xcrun simctl runtime list --json
+          xcodebuild -showdestinations \
+            -scheme WKViewportCoordinator \
+            -derivedDataPath "${RUNNER_TEMP}/DerivedData"
+
       - name: Run package tests
         if: matrix.ios_major != '18' || steps.legacy-runtime.outputs.available == 'true'
         run: |
