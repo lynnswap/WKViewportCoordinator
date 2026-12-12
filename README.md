@@ -5,7 +5,7 @@ Adjust a `WKWebView`'s page layout for UIKit safe areas, native bars, and the ke
 ## Requirements
 
 - iOS 18.4+
-- Swift 6.3+
+- Swift 6.4+
 
 In Xcode, add `https://github.com/lynnswap/WKViewportCoordinator` as a package dependency and select the `WKViewportCoordinator` product.
 
