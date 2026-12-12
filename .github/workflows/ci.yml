@@ -39,13 +39,13 @@ jobs:
             runner: xcode-27
             xcode_major: '27'
             ios_major: '26'
-            timeout_minutes: 20
+            timeout_minutes: 30
             preboot: true
           - name: iOS 27 latest
             runner: xcode-27
             xcode_major: '27'
             ios_major: '27'
-            timeout_minutes: 20
+            timeout_minutes: 30
             preboot: true
     runs-on: ${{ matrix.runner }}
     env:
