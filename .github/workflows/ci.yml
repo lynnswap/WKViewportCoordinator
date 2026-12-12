@@ -108,9 +108,10 @@ jobs:
           if installed
             puts "iOS #{version} Simulator runtime is already available"
           else
-            # Older runtimes use the Universal download; do not request arm64-only.
+            # iOS 18.6 is distributed as a Universal runtime.
             abort("Failed to install iOS #{version} Simulator runtime") unless system(
-              "xcodebuild", "-downloadPlatform", "iOS", "-buildVersion", version
+              "xcodebuild", "-downloadPlatform", "iOS", "-buildVersion", version,
+              "-architectureVariant", "universal"
             )
           end
           RUBY
