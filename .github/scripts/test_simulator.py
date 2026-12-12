@@ -32,8 +32,10 @@ class SimulatorTests(unittest.TestCase):
         output = Path(self.temporary.name) / "output"
         summary = Path(self.temporary.name) / "summary"
         with patch.object(simulator, "installed_runtimes", return_value=[]), \
-             patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary)):
+             patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary)), \
+             patch("builtins.print") as output_message:
             simulator.write_legacy_availability()
+        self.assertTrue(output_message.call_args.args[0].startswith("::warning::"))
         self.assertEqual(output.read_text(), "available=false\n")
         self.assertIn("iOS 18 tests did not run", summary.read_text())
 
