@@ -16,27 +16,26 @@ class SimulatorTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.state = Path(self.temporary.name) / "state.json"
 
-    def test_runtime_matrix_retains_installed_iOS18_coverage(self):
+    def test_legacy_runtime_availability_requires_an_installed_supported_version(self):
         runtime = {
             "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-6",
             "version": "18.6", "isAvailable": True,
         }
-        rows = simulator.runtime_matrix([runtime])["include"]
-        self.assertEqual([row["ios_major"] for row in rows], ["18", "26", "27"])
-        self.assertFalse(rows[0]["preboot"])
-
-    def test_runtime_matrix_keeps_modern_lanes_when_iOS18_is_missing_or_unusable(self):
-        for runtimes in [[], [{
-            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-6",
-            "version": "18.6", "isAvailable": False,
-        }], [{
-            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-3",
-            "version": "18.3", "isAvailable": True,
-        }]]:
+        self.assertTrue(simulator.legacy_runtime_available([runtime]))
+        for runtimes in [[], [dict(runtime, isAvailable=False)], [dict(
+            runtime, identifier="com.apple.CoreSimulator.SimRuntime.iOS-18-3", version="18.3",
+        )]]:
             with self.subTest(runtimes=runtimes):
-                rows = simulator.runtime_matrix(runtimes)["include"]
-                self.assertEqual([row["ios_major"] for row in rows], ["26", "27"])
-                self.assertEqual(rows[0]["runtime_version"], "26.5")
+                self.assertFalse(simulator.legacy_runtime_available(runtimes))
+
+    def test_missing_legacy_runtime_is_reported_in_the_current_job(self):
+        output = Path(self.temporary.name) / "output"
+        summary = Path(self.temporary.name) / "summary"
+        with patch.object(simulator, "installed_runtimes", return_value=[]), \
+             patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary)):
+            simulator.write_legacy_availability()
+        self.assertEqual(output.read_text(), "available=false\n")
+        self.assertIn("iOS 18 tests did not run", summary.read_text())
 
     def test_resolve_creates_a_supported_device_and_cleanup_deletes_only_that_device(self):
         runtime = {

@@ -15,26 +15,13 @@ def simctl(*arguments):
     subprocess.run(command, check=True, timeout=60)
 
 
-def runtime_matrix(runtimes):
-    legacy_installed = any(
+def legacy_runtime_available(runtimes):
+    return any(
         runtime["isAvailable"]
         and runtime["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-18-")
         and tuple(map(int, runtime["version"].split("."))) >= (18, 4)
         for runtime in runtimes
     )
-    rows = []
-    if legacy_installed:
-        rows.append({
-            "name": "iOS 18 latest", "ios_major": "18", "preboot": False,
-        })
-    rows.extend([
-        {"name": "iOS 26 latest", "ios_major": "26", "runtime_version": "26.5",
-         "runtime_variant": "arm64", "preboot": True},
-        {"name": "iOS 27 latest", "ios_major": "27", "preboot": True},
-    ])
-    for row in rows:
-        row.update(runner="xcode-27", xcode_major="27", timeout_minutes=30)
-    return {"include": rows}
 
 
 def installed_runtimes():
@@ -43,13 +30,13 @@ def installed_runtimes():
     ))["runtimes"]
 
 
-def write_matrix():
-    matrix = runtime_matrix(installed_runtimes())
+def write_legacy_availability():
+    available = legacy_runtime_available(installed_runtimes())
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
-        stream.write(f"matrix={json.dumps(matrix)}\n")
-    if not any(row["ios_major"] == "18" for row in matrix["include"]):
+        stream.write(f"available={str(available).lower()}\n")
+    if not available:
         message = (
-            "iOS 18 tests were not scheduled because this image has no supported iOS 18 runtime. "
+            "iOS 18 tests did not run because this job has no supported iOS 18 runtime. "
             "Run the documented iOS 18.6 check on a host with that runtime installed. "
             "Automatic provisioning is tracked in #56."
         )
@@ -103,11 +90,11 @@ def cleanup(state_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("matrix", "resolve", "prepare", "cleanup"))
+    parser.add_argument("operation", choices=("legacy-availability", "resolve", "prepare", "cleanup"))
     parser.add_argument("--preboot", action="store_true")
     arguments = parser.parse_args()
-    if arguments.operation == "matrix":
-        write_matrix()
+    if arguments.operation == "legacy-availability":
+        write_legacy_availability()
         return
     state_path = Path(os.environ["RUNNER_TEMP"]) / "ci-simulator.json"
     if arguments.operation == "resolve":

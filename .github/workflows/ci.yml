@@ -20,27 +20,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  discover:
-    name: Discover supported iOS runtimes
-    runs-on: xcode-27
-    timeout-minutes: 10
-    outputs:
-      matrix: ${{ steps.runtimes.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-      - name: Select runtime coverage
-        id: runtimes
-        run: python3 .github/scripts/simulator.py matrix
-
   ios-tests:
     name: iOS Tests (${{ matrix.name }})
     timeout-minutes: ${{ matrix.timeout_minutes }}
-    needs: discover
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+      matrix:
+        include:
+          - name: iOS 18 latest
+            runner: xcode-27
+            xcode_major: '27'
+            ios_major: '18'
+            timeout_minutes: 30
+            preboot: false
+          - name: iOS 26 latest
+            runner: xcode-27
+            xcode_major: '27'
+            ios_major: '26'
+            runtime_version: '26.5'
+            runtime_variant: 'arm64'
+            timeout_minutes: 30
+            preboot: true
+          - name: iOS 27 latest
+            runner: xcode-27
+            xcode_major: '27'
+            ios_major: '27'
+            timeout_minutes: 30
+            preboot: true
     runs-on: ${{ matrix.runner }}
     env:
       XCODE_MAJOR: ${{ matrix.xcode_major }}
@@ -84,6 +90,11 @@ jobs:
           puts "Resolved Xcode: #{selected}"
           RUBY
 
+      - name: Check iOS 18 runtime availability in this job
+        if: matrix.ios_major == '18'
+        id: legacy-runtime
+        run: python3 .github/scripts/simulator.py legacy-availability
+
       - name: Install requested iOS Simulator runtime
         if: matrix.runtime_version != ''
         env:
@@ -95,14 +106,14 @@ jobs:
 
           version = ENV.fetch("IOS_RUNTIME_VERSION")
           variant = ENV.fetch("IOS_RUNTIME_VARIANT")
-          identifier = "com.apple.CoreSimulator.SimRuntime.iOS-#{version.tr(".", "-")}"
+          runtime_prefix = "com.apple.CoreSimulator.SimRuntime.iOS-#{ENV.fetch("IOS_MAJOR")}-"
           runtimes = JSON.parse(`xcrun simctl list runtimes --json`).fetch("runtimes")
           installed = runtimes.any? do |runtime|
-            runtime["identifier"] == identifier && runtime["isAvailable"]
+            runtime["identifier"].start_with?(runtime_prefix) && runtime["isAvailable"]
           end
 
           if installed
-            puts "iOS #{version} Simulator runtime is already available"
+            puts "A requested iOS major runtime is already available"
           else
             # The selected runtime determines which download variant is available.
             abort("Failed to install iOS #{version} Simulator runtime") unless system(
@@ -113,9 +124,11 @@ jobs:
           RUBY
 
       - name: Create a Simulator for the latest installed runtime
+        if: matrix.ios_major != '18' || steps.legacy-runtime.outputs.available == 'true'
         run: python3 .github/scripts/simulator.py resolve
 
       - name: Show test environment
+        if: matrix.ios_major != '18' || steps.legacy-runtime.outputs.available == 'true'
         run: |
           xcodebuild -version
           xcodebuild -showsdks
@@ -123,6 +136,7 @@ jobs:
           echo "Resolved iOS: ${RESOLVED_IOS_VERSION}"
 
       - name: Configure Simulator keyboard
+        if: matrix.ios_major != '18' || steps.legacy-runtime.outputs.available == 'true'
         run: |
           # Keyboard viewport checks require the software keyboard regardless of runner host state.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
@@ -131,9 +145,11 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_simulator.py'
 
       - name: Prepare the test Simulator
+        if: matrix.ios_major != '18' || steps.legacy-runtime.outputs.available == 'true'
         run: python3 .github/scripts/simulator.py prepare ${{ matrix.preboot && '--preboot' || '' }}
 
       - name: Run package tests
+        if: matrix.ios_major != '18' || steps.legacy-runtime.outputs.available == 'true'
         run: |
           DERIVED_DATA_PATH="${RUNNER_TEMP}/DerivedData"
           xcodebuild test \
@@ -146,6 +162,7 @@ jobs:
             -only-testing:WKViewportCoordinatorTests
 
       - name: Run MiniBrowser self-test
+        if: matrix.ios_major != '18' || steps.legacy-runtime.outputs.available == 'true'
         run: |
           DERIVED_DATA_PATH="${RUNNER_TEMP}/DerivedData"
           xcodebuild build \
