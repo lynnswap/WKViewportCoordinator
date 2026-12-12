@@ -20,36 +20,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  discover:
+    name: Discover supported iOS runtimes
+    runs-on: xcode-27
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.runtimes.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Select runtime coverage
+        id: runtimes
+        run: python3 .github/scripts/simulator.py matrix
+
   ios-tests:
     name: iOS Tests (${{ matrix.name }})
     timeout-minutes: ${{ matrix.timeout_minutes }}
+    needs: discover
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: iOS 18 latest
-            runner: xcode-27
-            xcode_major: '27'
-            ios_major: '18'
-            runtime_version: '18.6'
-            runtime_variant: 'universal'
-            timeout_minutes: 30
-            # iOS 18 test preparation stalled with early boot; let xcodebuild start it.
-            preboot: false
-          - name: iOS 26 latest
-            runner: xcode-27
-            xcode_major: '27'
-            ios_major: '26'
-            runtime_version: '26.5'
-            runtime_variant: 'arm64'
-            timeout_minutes: 30
-            preboot: true
-          - name: iOS 27 latest
-            runner: xcode-27
-            xcode_major: '27'
-            ios_major: '27'
-            timeout_minutes: 30
-            preboot: true
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     env:
       XCODE_MAJOR: ${{ matrix.xcode_major }}
@@ -121,46 +112,8 @@ jobs:
           end
           RUBY
 
-      - name: Resolve latest iOS simulator
-        run: |
-          ruby <<'RUBY'
-          require "json"
-
-          ios_major = ENV.fetch("IOS_MAJOR")
-          devices = JSON.parse(`xcrun simctl list devices available --json`).fetch("devices")
-          matches = []
-
-          devices.each do |runtime, runtime_devices|
-            next unless runtime =~ /SimRuntime\.iOS-(\d+(?:-\d+)*)$/
-
-            version = Regexp.last_match(1).tr("-", ".")
-            next unless version.split(".").first == ios_major
-
-            available_devices = runtime_devices.select do |device|
-              device.fetch("isAvailable", true) && device["state"] == "Shutdown"
-            end
-            preferred_devices = available_devices.select { |device| device["name"].start_with?("iPhone") }
-            selected_devices = preferred_devices.empty? ? available_devices : preferred_devices
-
-            selected_devices.each do |device|
-              matches << [version.split(".").map(&:to_i), version, device.fetch("name"), device.fetch("udid")]
-            end
-          end
-
-          if matches.empty?
-            warn "No available Shutdown iOS #{ios_major}.x simulator found"
-            system("xcrun simctl list devices available")
-            exit 1
-          end
-
-          _, version, device_name, udid = matches.max_by { |components, _, _, _| components }
-          File.open(ENV.fetch("GITHUB_ENV"), "a") do |env|
-            env.puts "DESTINATION=platform=iOS Simulator,id=#{udid}"
-            env.puts "SIMULATOR_UDID=#{udid}"
-            env.puts "RESOLVED_IOS_VERSION=#{version}"
-          end
-          puts "Resolved simulator: #{device_name} iOS #{version} (#{udid})"
-          RUBY
+      - name: Create a Simulator for the latest installed runtime
+        run: python3 .github/scripts/simulator.py resolve
 
       - name: Show test environment
         run: |

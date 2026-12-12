@@ -16,6 +16,52 @@ class SimulatorTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.state = Path(self.temporary.name) / "state.json"
 
+    def test_runtime_matrix_retains_installed_iOS18_coverage(self):
+        runtime = {
+            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-6",
+            "version": "18.6", "isAvailable": True,
+        }
+        rows = simulator.runtime_matrix([runtime])["include"]
+        self.assertEqual([row["ios_major"] for row in rows], ["18", "26", "27"])
+        self.assertFalse(rows[0]["preboot"])
+
+    def test_runtime_matrix_keeps_modern_lanes_when_iOS18_is_missing_or_unusable(self):
+        for runtimes in [[], [{
+            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-6",
+            "version": "18.6", "isAvailable": False,
+        }], [{
+            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-3",
+            "version": "18.3", "isAvailable": True,
+        }]]:
+            with self.subTest(runtimes=runtimes):
+                rows = simulator.runtime_matrix(runtimes)["include"]
+                self.assertEqual([row["ios_major"] for row in rows], ["26", "27"])
+                self.assertEqual(rows[0]["runtime_version"], "26.5")
+
+    def test_resolve_creates_a_supported_device_and_cleanup_deletes_only_that_device(self):
+        runtime = {
+            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-6",
+            "version": "18.6", "isAvailable": True,
+            "supportedDeviceTypes": [{
+                "productFamily": "iPhone", "identifier": "supported-iphone",
+                "name": "Supported iPhone",
+            }],
+        }
+        environment = Path(self.temporary.name) / "environment"
+        with patch.object(simulator, "installed_runtimes", return_value=[runtime]), \
+             patch.object(simulator.subprocess, "check_output", return_value="created-device\n") as command, \
+             patch.dict(os.environ, GITHUB_ENV=str(environment)):
+            simulator.resolve(self.state, "18")
+        self.assertEqual(command.call_args.args[0][-2:], [
+            "supported-iphone", runtime["identifier"],
+        ])
+        self.assertIn("SIMULATOR_UDID=created-device", environment.read_text())
+        with patch.object(simulator, "simctl") as command:
+            simulator.prepare(self.state, "platform=iOS Simulator,id=created-device", preboot=False)
+            simulator.cleanup(self.state)
+        command.assert_called_once_with("delete", "created-device")
+        self.assertFalse(self.state.exists())
+
     def test_preparation_starts_the_selected_device_without_creating_or_waiting(self):
         with patch.object(simulator, "simctl") as command:
             simulator.prepare(self.state, "platform=iOS Simulator,id=existing", preboot=True)
