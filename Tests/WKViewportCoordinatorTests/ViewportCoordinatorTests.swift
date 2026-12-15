@@ -1134,8 +1134,7 @@ struct ViewportCoordinatorTests {
     }
 
     @Test
-    @available(iOS 26.0, *)
-    func modernNeverInsetsFollowKeyboardAndAccessoryGeometry() throws {
+    func neverInsetsFollowKeyboardAndAccessoryGeometry() {
         let hostViewController = UIViewController()
         let webView = InputAccessoryReportingWebView(frame: .zero)
         attach(webView, to: hostViewController.view)
@@ -1149,6 +1148,13 @@ struct ViewportCoordinatorTests {
         let coordinator = ViewportCoordinator(webView: webView)
         defer { coordinator.invalidate() }
         let baseline = webView.scrollView.contentInset
+        func expectBottomInset(_ height: CGFloat) {
+            #expect(webView.scrollView.adjustedContentInset.bottom == height)
+            if #available(iOS 26.0, *) {
+                #expect(webView.scrollView.contentInset == webView.obscuredContentInsets)
+            }
+        }
+
         let keyboardFrame = window.convert(
             CGRect(x: 0, y: window.bounds.maxY - 260, width: window.bounds.width, height: 260),
             to: window.screen.coordinateSpace
@@ -1158,15 +1164,13 @@ struct ViewportCoordinatorTests {
             object: nil,
             userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: keyboardFrame)]
         )
-        #expect(webView.obscuredContentInsets.bottom == 260)
-        #expect(webView.scrollView.contentInset == webView.obscuredContentInsets)
+        expectBottomInset(260)
 
         webView.reportedInputViewBoundsInWindow = CGRect(
             x: 0, y: window.bounds.maxY - 304, width: window.bounds.width, height: 304
         )
         coordinator.update()
-        #expect(webView.obscuredContentInsets.bottom == 304)
-        #expect(webView.scrollView.contentInset == webView.obscuredContentInsets)
+        expectBottomInset(304)
 
         webView.reportedInputViewBoundsInWindow = .null
         NotificationCenter.default.post(
@@ -1175,7 +1179,7 @@ struct ViewportCoordinatorTests {
             userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: keyboardFrame)]
         )
         #expect(webView.scrollView.contentInset == baseline)
-        #expect(webView.scrollView.contentInset == webView.obscuredContentInsets)
+        expectBottomInset(baseline.bottom)
     }
 
     @Test
@@ -1204,10 +1208,7 @@ struct ViewportCoordinatorTests {
 
         let updatedMetrics = try #require(coordinator.resolvedMetricsForTesting)
         #expect(updatedMetrics.contentInsetAdjustmentBehavior == .never)
-        #expect(updatedMetrics.contentScrollInsetFallback.top == updatedMetrics.obscuredInsets.top)
-        #expect(updatedMetrics.contentScrollInsetFallback.left == updatedMetrics.obscuredInsets.left)
-        #expect(updatedMetrics.contentScrollInsetFallback.right == updatedMetrics.obscuredInsets.right)
-        #expect(updatedMetrics.contentScrollInsetFallback.bottom <= updatedMetrics.obscuredInsets.bottom)
+        #expect(updatedMetrics.contentScrollInsetFallback == updatedMetrics.obscuredInsets)
         coordinator.invalidate()
     }
 

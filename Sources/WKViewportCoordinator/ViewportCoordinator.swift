@@ -29,7 +29,6 @@ struct ViewportMetrics: Equatable {
         return insets
     }
 
-    // WebKit already includes keyboard avoidance in its legacy system inset.
     var scrollFallbackObscuredInsets: UIEdgeInsets {
         baseObscuredInsets.wk_adding(additionalScrollContentInsets)
     }
@@ -148,7 +147,6 @@ struct ResolvedViewportMetrics: Equatable {
         legacyFallbackSafeAreaInsets = state.safeArea.legacyFallbackBaseline.wk_roundedToPixel(screenScale)
         obscuredInsets = state.finalObscuredInsets.wk_roundedToPixel(screenScale)
         contentScrollInsets = state.finalScrollContentInsets.wk_roundedToPixel(screenScale)
-        let scrollFallbackObscuredInsets = state.scrollFallbackObscuredInsets.wk_roundedToPixel(screenScale)
         // Insets excluded from the layout viewport still protect fixed controls through CSS env().
         let safeAreaInsets = viewportSafeAreaInsets.wk_maxPerEdge(
             with: state.additionalScrollContentInsets.wk_roundedToPixel(screenScale)
@@ -160,18 +158,14 @@ struct ResolvedViewportMetrics: Equatable {
             right: max(0, safeAreaInsets.right - obscuredInsets.right)
         )
         self.contentInsetAdjustmentBehavior = contentInsetAdjustmentBehavior
-        let safeAreaInsetContribution: UIEdgeInsets
         if contentInsetAdjustmentBehavior == .never {
-            safeAreaInsetContribution = .zero
+            // With automatic adjustment disabled, WebKit leaves keyboard avoidance to the coordinator.
+            contentScrollInsetFallback = contentScrollInsets
         } else {
-            safeAreaInsetContribution = legacyFallbackSafeAreaInsets
+            contentScrollInsetFallback = state.scrollFallbackObscuredInsets
+                .wk_roundedToPixel(screenScale)
+                .wk_subtractingClamped(legacyFallbackSafeAreaInsets)
         }
-        self.contentScrollInsetFallback = UIEdgeInsets(
-            top: max(0, scrollFallbackObscuredInsets.top - safeAreaInsetContribution.top),
-            left: max(0, scrollFallbackObscuredInsets.left - safeAreaInsetContribution.left),
-            bottom: max(0, scrollFallbackObscuredInsets.bottom - safeAreaInsetContribution.bottom),
-            right: max(0, scrollFallbackObscuredInsets.right - safeAreaInsetContribution.right)
-        )
     }
 
     func legacyLayoutViewportSize(in bounds: CGRect) -> CGSize {
