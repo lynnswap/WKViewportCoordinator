@@ -16,33 +16,6 @@ class SimulatorTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.state = Path(self.temporary.name) / "state.json"
 
-    def test_runtime_availability_requires_an_installed_supported_version(self):
-        runtime = {
-            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-6",
-            "version": "18.6", "isAvailable": True,
-        }
-        self.assertTrue(simulator.runtime_available([runtime], "18"))
-        self.assertFalse(simulator.runtime_available([runtime], "26"))
-        self.assertTrue(simulator.runtime_available([dict(
-            runtime, identifier="com.apple.CoreSimulator.SimRuntime.iOS-26-5", version="26.5",
-        )], "26"))
-        for runtimes in [[], [dict(runtime, isAvailable=False)], [dict(
-            runtime, identifier="com.apple.CoreSimulator.SimRuntime.iOS-18-3", version="18.3",
-        )]]:
-            with self.subTest(runtimes=runtimes):
-                self.assertFalse(simulator.runtime_available(runtimes, "18"))
-
-    def test_missing_older_runtime_is_reported_in_the_current_job(self):
-        output = Path(self.temporary.name) / "output"
-        summary = Path(self.temporary.name) / "summary"
-        with patch.object(simulator, "installed_runtimes", return_value=[]), \
-             patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary)), \
-             patch("builtins.print") as output_message:
-            simulator.write_runtime_availability("26")
-        self.assertTrue(output_message.call_args.args[0].startswith("::warning::"))
-        self.assertEqual(output.read_text(), "available=false\n")
-        self.assertIn("iOS 26 tests did not run", summary.read_text())
-
     def test_resolve_creates_a_supported_device_and_cleanup_deletes_only_that_device(self):
         runtime = {
             "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-6",
@@ -52,8 +25,13 @@ class SimulatorTests(unittest.TestCase):
                 "name": "Supported iPhone",
             }],
         }
+        runtimes = [
+            runtime,
+            dict(runtime, identifier="com.apple.CoreSimulator.SimRuntime.iOS-26-5", version="26.5"),
+            dict(runtime, identifier="com.apple.CoreSimulator.SimRuntime.iOS-18-7", version="18.7", isAvailable=False),
+        ]
         environment = Path(self.temporary.name) / "environment"
-        with patch.object(simulator, "installed_runtimes", return_value=[runtime]), \
+        with patch.object(simulator, "installed_runtimes", return_value=runtimes), \
              patch.object(simulator.subprocess, "check_output", return_value="created-device\n") as command, \
              patch.dict(os.environ, GITHUB_ENV=str(environment)):
             simulator.resolve(self.state, "18")

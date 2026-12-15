@@ -15,34 +15,10 @@ def simctl(*arguments):
     subprocess.run(command, check=True, timeout=60)
 
 
-def runtime_available(runtimes, major):
-    return any(
-        runtime["isAvailable"]
-        and runtime["identifier"].startswith(f"com.apple.CoreSimulator.SimRuntime.iOS-{major}-")
-        and tuple(map(int, runtime["version"].split("."))) >= (18, 4)
-        for runtime in runtimes
-    )
-
-
 def installed_runtimes():
     return json.loads(subprocess.check_output(
         ["xcrun", "simctl", "list", "runtimes", "--json"], text=True
     ))["runtimes"]
-
-
-def write_runtime_availability(major):
-    available = runtime_available(installed_runtimes(), major)
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
-        stream.write(f"available={str(available).lower()}\n")
-    if not available:
-        message = (
-            f"iOS {major} tests did not run because this job has no supported iOS {major} runtime. "
-            "Run the documented check on a host with that runtime installed. "
-            f"Automatic provisioning is tracked in #{'56' if major == '18' else '57'}."
-        )
-        print(f"::warning::{message}", flush=True)
-        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as stream:
-            stream.write(message + "\n")
 
 
 def resolve(state_path, major):
@@ -90,12 +66,9 @@ def cleanup(state_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("runtime-availability", "resolve", "prepare", "cleanup"))
+    parser.add_argument("operation", choices=("resolve", "prepare", "cleanup"))
     parser.add_argument("--preboot", action="store_true")
     arguments = parser.parse_args()
-    if arguments.operation == "runtime-availability":
-        write_runtime_availability(os.environ["IOS_MAJOR"])
-        return
     state_path = Path(os.environ["RUNNER_TEMP"]) / "ci-simulator.json"
     if arguments.operation == "resolve":
         resolve(state_path, os.environ["IOS_MAJOR"])

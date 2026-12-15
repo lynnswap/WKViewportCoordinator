@@ -61,11 +61,9 @@ The package uses undocumented WebKit APIs internally. See the compatibility note
 
 ## Testing
 
-CI runs the package tests and MiniBrowser self-test on iOS 27. It also runs them
-on iOS 18.4 or later and iOS 26 when the runner image has those runtimes installed.
-Missing older runtimes are reported in the workflow summary. Automatic provisioning
-on Xcode 27 images is tracked in [#56](https://github.com/lynnswap/WKViewportCoordinator/issues/56)
-for iOS 18 and [#57](https://github.com/lynnswap/WKViewportCoordinator/issues/57) for iOS 26.
+CI runs the package tests and MiniBrowser self-test on iOS 18, 26, and 27
+in isolated VMs with Xcode 27.3. Each job uses the latest installed Simulator
+runtime for its iOS major version.
 
 On a host with the iOS 18.6 runtime and an iPhone 16 Simulator installed, run:
 
