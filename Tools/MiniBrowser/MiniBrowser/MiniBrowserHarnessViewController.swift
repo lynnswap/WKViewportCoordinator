@@ -1196,40 +1196,58 @@ private extension MiniBrowserHarnessViewController {
             checks: &checks
         )
 
-        if #available(iOS 26.0, *) {
-            return try await runModernViewportSelfTest(
-                reattachBaselinePage: chromeHiddenPage,
+        try await checkReattachmentAndManualInsets(reattachBaselinePage: chromeHiddenPage, checks: &checks)
+
+        state.applyScenario(.standard)
+        render()
+        let standard = try await refreshSnapshot(includePage: true)
+        recordSelfTestSnapshot("standardBeforeKeyboard", standard)
+        let standardPage = try requirePage(standard.page)
+        let focused = try await focusBottomInputAndCapture()
+        recordSelfTestSnapshot("focused", native: focused.native, page: focused.page)
+        try check("keyboard active element", focused.page.activeElement == "bottom-input", checks: &checks)
+        try check("keyboard input visible", focused.page.bottomInputBottom <= focused.page.viewportHeight, checks: &checks)
+        try check("keyboard height", focused.keyboardHeight > 0, checks: &checks)
+        try check(
+            "keyboard viewport height decreased",
+            focused.page.viewportHeight < standardPage.viewportHeight,
+            "keyboard did not reduce visual viewport height: standard=\(standardPage.viewportHeight), focused=\(focused.page.viewportHeight)",
+            checks: &checks
+        )
+        try check("keyboard fixed bottom", focused.page.fixedBottomWithinViewport, checks: &checks)
+        if #unavailable(iOS 26.0) {
+            let keyboardHeight = focused.keyboardHeight
+            let bottomInsetDelta = focused.native.adjustedBottom - standard.native.adjustedBottom
+            try check(
+                "legacy keyboard inset delta",
+                bottomInsetDelta < Int((Double(keyboardHeight) * 1.6).rounded()),
+                "legacy path added too much bottom inset: keyboard=\(keyboardHeight), delta=\(bottomInsetDelta)",
                 checks: &checks
             )
         }
-
-        return try await runLegacyKeyboardSelfTest(
-            baselineNative: chromeHidden.native,
-            checks: &checks
-        )
+        return (focused.native, focused.page)
     }
 
-    @available(iOS 26.0, *)
-    func runModernViewportSelfTest(
+    func checkReattachmentAndManualInsets(
         reattachBaselinePage: PageMetrics,
         checks: inout [String]
-    ) async throws -> (native: NativeMetrics, page: PageMetrics) {
+    ) async throws {
         state.setAttached(false)
         render()
         flushLayout()
         let detachedNative = state.captureNativeMetrics(in: self)
         recordSelfTestSnapshot("detached", native: detachedNative, page: nil)
-        try check("modern detached", detachedNative.attached == false && detachedNative.windowAttached == false, checks: &checks)
+        try check("detached", detachedNative.attached == false && detachedNative.windowAttached == false, checks: &checks)
 
         state.setAttached(true)
         render()
         let reattached = try await refreshSnapshot(includePage: true)
         recordSelfTestSnapshot("reattached", reattached)
         let reattachedPage = try requirePage(reattached.page)
-        try check("modern reattached", reattached.native.attached && reattached.native.windowAttached, checks: &checks)
-        try checkFixedBottomWithinViewport("modern reattached", reattachedPage, checks: &checks)
+        try check("reattached", reattached.native.attached && reattached.native.windowAttached, checks: &checks)
+        try checkFixedBottomWithinViewport("reattached", reattachedPage, checks: &checks)
         try check(
-            "modern reattached page stability",
+            "reattached page stability",
             abs(reattachedPage.viewportHeight - reattachBaselinePage.viewportHeight) <= 1,
             "reattached viewport height changed: baseline=\(reattachBaselinePage.viewportHeight), reattached=\(reattachedPage.viewportHeight)",
             checks: &checks
@@ -1240,54 +1258,14 @@ private extension MiniBrowserHarnessViewController {
         let never = try await refreshSnapshot(includePage: true)
         recordSelfTestSnapshot("neverAdjustment", never)
         let neverPage = try requirePage(never.page)
-        try check("modern never scenario", never.native.scenario == MiniBrowserHarnessState.Scenario.neverAdjustment.rawValue, checks: &checks)
-        try checkFixedBottomWithinViewport("modern never", neverPage, checks: &checks)
+        try check("never scenario", never.native.scenario == MiniBrowserHarnessState.Scenario.neverAdjustment.rawValue, checks: &checks)
+        try checkFixedBottomWithinViewport("never", neverPage, checks: &checks)
         try check(
-            "modern never page stability",
+            "never page stability",
             abs(neverPage.viewportHeight - reattachedPage.viewportHeight) <= 1,
             "neverAdjustment viewport height changed: reattached=\(reattachedPage.viewportHeight), never=\(neverPage.viewportHeight)",
             checks: &checks
         )
-
-        state.applyScenario(.standard)
-        render()
-        let standard = try await refreshSnapshot(includePage: true)
-        recordSelfTestSnapshot("standardBeforeKeyboard", standard)
-        let standardPage = try requirePage(standard.page)
-        let focused = try await focusBottomInputAndCapture()
-        recordSelfTestSnapshot("focused", native: focused.native, page: focused.page)
-        try check("modern keyboard active element", focused.page.activeElement == "bottom-input", checks: &checks)
-        try check("modern keyboard input visible", focused.page.bottomInputBottom <= focused.page.viewportHeight, checks: &checks)
-        try check("modern keyboard height", focused.keyboardHeight > 0, checks: &checks)
-        try check(
-            "modern keyboard viewport height decreased",
-            focused.page.viewportHeight < standardPage.viewportHeight,
-            "keyboard did not reduce visual viewport height: standard=\(standardPage.viewportHeight), focused=\(focused.page.viewportHeight)",
-            checks: &checks
-        )
-        try check("modern fixed bottom", focused.page.fixedBottomWithinViewport, checks: &checks)
-        return (focused.native, focused.page)
-    }
-
-    func runLegacyKeyboardSelfTest(
-        baselineNative: NativeMetrics,
-        checks: inout [String]
-    ) async throws -> (native: NativeMetrics, page: PageMetrics) {
-        let focused = try await focusBottomInputAndCapture()
-        recordSelfTestSnapshot("focused", native: focused.native, page: focused.page)
-        let keyboardHeight = focused.keyboardHeight
-        let bottomInsetDelta = focused.native.adjustedBottom - baselineNative.adjustedBottom
-
-        try check("legacy keyboard active element", focused.page.activeElement == "bottom-input", checks: &checks)
-        try check("legacy keyboard input visible", focused.page.bottomInputBottom <= focused.page.viewportHeight, checks: &checks)
-        try check("legacy keyboard height", keyboardHeight > 0, checks: &checks)
-        try check(
-            "legacy keyboard inset delta",
-            bottomInsetDelta < Int((Double(keyboardHeight) * 1.6).rounded()),
-            "legacy path added too much bottom inset: keyboard=\(keyboardHeight), delta=\(bottomInsetDelta)",
-            checks: &checks
-        )
-        return (focused.native, focused.page)
     }
 
     func focusBottomInputAndCapture() async throws -> (
