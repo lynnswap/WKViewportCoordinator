@@ -9,7 +9,8 @@ import XCTest
 @Suite(.serialized)
 @MainActor
 struct ViewportCoordinatorTests {
-    @Test(.timeLimit(.minutes(1)))
+    // Allow for a cold WebKit launch in addition to the six 10-second layout checks.
+    @Test(.timeLimit(.minutes(3)))
     func viewportUnitsFollowLayoutAndRestoreTheLatestInsetsOnInvalidation() async throws {
         let controller = UIViewController()
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
@@ -21,27 +22,17 @@ struct ViewportCoordinatorTests {
             UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 240),
             maximumViewportInset: UIEdgeInsets(top: 80, left: 0, bottom: 20, right: 280)
         )
-        let navigationDelegate = TestNavigationCompletionDelegate()
-        webView.navigationDelegate = navigationDelegate
-        defer {
-            withExtendedLifetime(navigationDelegate) {
-                webView.navigationDelegate = nil
+        try await loadTestPage("""
+            <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+            <body><script>
+            for (const unit of ['vw', 'vh', 'lvw', 'lvh', 'svw', 'svh']) {
+                const element = document.createElement('div');
+                element.id = unit;
+                element.style.cssText = `position:fixed;visibility:hidden;width:100${unit};height:1px`;
+                document.body.append(element);
             }
-        }
-        try await withCheckedThrowingContinuation { continuation in
-            navigationDelegate.continuation = continuation
-            webView.loadHTMLString("""
-                <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-                <body><script>
-                for (const unit of ['vw', 'vh', 'lvw', 'lvh', 'svw', 'svh']) {
-                    const element = document.createElement('div');
-                    element.id = unit;
-                    element.style.cssText = `position:fixed;visibility:hidden;width:100${unit};height:1px`;
-                    document.body.append(element);
-                }
-                </script></body>
-                """, baseURL: nil)
-        }
+            </script></body>
+            """, in: webView)
 
         func expectUnits(_ expected: [Double]) async throws {
             var actual: [Double] = []
@@ -94,7 +85,7 @@ struct ViewportCoordinatorTests {
         try await expectUnits([350, 400, 100, 370, 50, 270])
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     @available(iOS 26.0, *)
     func excludedHorizontalEdgesPreserveDefaultViewportWidth() async throws {
         let controller = UIViewController()
@@ -111,20 +102,10 @@ struct ViewportCoordinatorTests {
         coordinator.update()
         try #require(webView.scrollView.adjustedContentInset.left > 0)
         try #require(webView.scrollView.adjustedContentInset.right > 0)
-        let navigationDelegate = TestNavigationCompletionDelegate()
-        webView.navigationDelegate = navigationDelegate
-        defer {
-            withExtendedLifetime(navigationDelegate) {
-                webView.navigationDelegate = nil
-            }
-        }
-        try await withCheckedThrowingContinuation { continuation in
-            navigationDelegate.continuation = continuation
-            webView.loadHTMLString("""
-                <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-                <div id="width" style="width:100vw;height:1px"></div>
-                """, baseURL: nil)
-        }
+        try await loadTestPage("""
+            <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+            <div id="width" style="width:100vw;height:1px"></div>
+            """, in: webView)
 
         for additionalRightInset: CGFloat in [0, 12] {
             coordinator.additionalObscuredContentInsets.right = additionalRightInset
@@ -143,7 +124,7 @@ struct ViewportCoordinatorTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func pageStaysWithinAnUnobscuredWidthThatWebKitWouldRoundUp() async throws {
         let controller = UIViewController()
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
@@ -151,20 +132,10 @@ struct ViewportCoordinatorTests {
         controller.view.addSubview(webView)
         let window = makeWindow(rootViewController: controller)
         defer { window.isHidden = true; window.rootViewController = nil }
-        let navigationDelegate = TestNavigationCompletionDelegate()
-        webView.navigationDelegate = navigationDelegate
-        defer {
-            withExtendedLifetime(navigationDelegate) {
-                webView.navigationDelegate = nil
-            }
-        }
-        try await withCheckedThrowingContinuation { continuation in
-            navigationDelegate.continuation = continuation
-            webView.loadHTMLString("""
-                <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-                <body style="margin:0;height:2000px"></body>
-                """, baseURL: nil)
-        }
+        try await loadTestPage("""
+            <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+            <body style="margin:0;height:2000px"></body>
+            """, in: webView)
         let coordinator = ViewportCoordinator(webView: webView)
         defer { coordinator.invalidate() }
         // One pixel past 100 points leaves 289 points and at least half a point more.
@@ -250,22 +221,12 @@ struct ViewportCoordinatorTests {
         let coordinator = webView.viewportCoordinator
         coordinator.hostViewController = host
         coordinator.obscuredContentInsetEdges = [.top, .left, .right]
-        let navigationDelegate = TestNavigationCompletionDelegate()
-        webView.navigationDelegate = navigationDelegate
-        defer {
-            withExtendedLifetime(navigationDelegate) {
-                webView.navigationDelegate = nil
-            }
-        }
-        try await withCheckedThrowingContinuation { continuation in
-            navigationDelegate.continuation = continuation
-            webView.loadHTMLString("""
-                <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-                <body id="content" style="margin:0;height:3000px">
-                  <button id="action" style="position:fixed;left:40px;bottom:env(safe-area-inset-bottom);width:64px;height:32px">Action</button>
-                </body>
-                """, baseURL: nil)
-        }
+        try await loadTestPage("""
+            <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+            <body id="content" style="margin:0;height:3000px">
+              <button id="action" style="position:fixed;left:40px;bottom:env(safe-area-inset-bottom);width:64px;height:32px">Action</button>
+            </body>
+            """, in: webView)
 
         func pageGeometry(
             reaching expectedHeight: Double,
@@ -1533,7 +1494,10 @@ struct ViewportCoordinatorTests {
         coordinator.invalidate()
     }
 
-    @Test(arguments: [UIScrollView.ContentInsetAdjustmentBehavior.never, .always], ["auto", "cover"])
+    @Test(
+        .timeLimit(.minutes(3)),
+        arguments: [UIScrollView.ContentInsetAdjustmentBehavior.never, .always], ["auto", "cover"]
+    )
     func invalidationRestoresTheWebPageLayoutWidth(
         adjustment: UIScrollView.ContentInsetAdjustmentBehavior,
         viewportFit: String
@@ -1544,10 +1508,10 @@ struct ViewportCoordinatorTests {
         controller.view.addSubview(webView)
         let window = makeWindow(rootViewController: controller)
         defer { window.isHidden = true; window.rootViewController = nil }
-        webView.loadHTMLString("""
+        try await loadTestPage("""
             <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=\(viewportFit)">
             <body id="ready"><div id="viewport-width" style="width:100vw;height:1px"></div></body>
-            """, baseURL: nil)
+            """, in: webView)
 
         func pageWidthsMatch(_ expected: Double) async throws -> Bool {
             let deadline = ContinuousClock.now.advanced(by: .seconds(10))
@@ -2215,6 +2179,21 @@ private final class TestInputBoundsSPIObject: NSObject {
 
     @objc(_inputViewBoundsInWindow)
     func inputViewBoundsInWindow() -> CGRect { boundsInWindow }
+}
+
+@MainActor
+private func loadTestPage(_ html: String, in webView: WKWebView) async throws {
+    let delegate = TestNavigationCompletionDelegate()
+    webView.navigationDelegate = delegate
+    defer {
+        withExtendedLifetime(delegate) {
+            webView.navigationDelegate = nil
+        }
+    }
+    try await withCheckedThrowingContinuation { continuation in
+        delegate.continuation = continuation
+        webView.loadHTMLString(html, baseURL: nil)
+    }
 }
 
 @MainActor
