@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import ABIBridge
 import Testing
 import SwiftUI
 import UIKit
@@ -9,7 +10,6 @@ import XCTest
 @Suite(.serialized)
 @MainActor
 struct ViewportCoordinatorTests {
-    // Allow for a cold WebKit launch in addition to the six 10-second layout checks.
     @Test(.timeLimit(.minutes(3)))
     func viewportUnitsFollowLayoutAndRestoreTheLatestInsetsOnInvalidation() async throws {
         let controller = UIViewController()
@@ -35,19 +35,13 @@ struct ViewportCoordinatorTests {
             """, in: webView)
 
         func expectUnits(_ expected: [Double]) async throws {
-            var actual: [Double] = []
-            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-            repeat {
-                actual = try await webView.evaluateJavaScript("""
-                    document.getElementById('svh') ?
-                        ['vw', 'vh', 'lvw', 'lvh', 'svw', 'svh'].map(
-                            unit => document.getElementById(unit).getBoundingClientRect().width
-                        ) : []
-                    """) as? [Double] ?? []
-                if actual.count == expected.count,
-                   zip(actual, expected).allSatisfy({ abs($0 - $1) <= 1 }) { return }
-                await Task.yield()
-            } while ContinuousClock.now < deadline
+            try await waitForStableViewport(in: webView)
+            let widths = try await webView.evaluateJavaScript("""
+                ['vw', 'vh', 'lvw', 'lvh', 'svw', 'svh'].map(
+                    unit => document.getElementById(unit).getBoundingClientRect().width
+                )
+                """)
+            let actual = try #require(widths as? [Double])
             #expect(actual.count == expected.count)
             for (value, target) in zip(actual, expected) {
                 #expect(abs(value - target) <= 1, "expected: \(expected), actual: \(actual)")
@@ -110,16 +104,11 @@ struct ViewportCoordinatorTests {
         for additionalRightInset: CGFloat in [0, 12] {
             coordinator.additionalObscuredContentInsets.right = additionalRightInset
             let expectedWidth = webView.bounds.width - additionalRightInset
-            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-            var width: Double?
-            repeat {
-                width = try await webView.evaluateJavaScript(
-                    "document.getElementById('width')?.getBoundingClientRect().width"
-                ) as? Double
-                if let width, abs(width - expectedWidth) <= 1 { break }
-                await Task.yield()
-            } while ContinuousClock.now < deadline
-            let actualWidth = try #require(width)
+            try await waitForStableViewport(in: webView)
+            let width = try await webView.evaluateJavaScript(
+                "document.getElementById('width').getBoundingClientRect().width"
+            )
+            let actualWidth = try #require(width as? Double)
             #expect(abs(actualWidth - expectedWidth) <= 1)
         }
     }
@@ -142,14 +131,10 @@ struct ViewportCoordinatorTests {
         coordinator.additionalObscuredContentInsets.right = 100 + 1 / window.screen.scale
 
         let scrollView = webView.scrollView
-        var pageWidth: Double?
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        repeat {
-            pageWidth = try await webView.evaluateJavaScript("innerWidth") as? Double
-            if pageWidth == 289, scrollView.contentSize.width == 289 { break }
-            await Task.yield()
-        } while ContinuousClock.now < deadline
+        try await waitForStableViewport(in: webView)
+        let pageWidth = try await webView.evaluateJavaScript("innerWidth") as? Double
         #expect(pageWidth == 289)
+        #expect(scrollView.contentSize.width == 289)
         let scrollableWidth = scrollView.contentSize.width
             + scrollView.adjustedContentInset.left + scrollView.adjustedContentInset.right
         #expect(scrollableWidth <= scrollView.bounds.width)
@@ -207,7 +192,7 @@ struct ViewportCoordinatorTests {
         }
     }
 
-    @Test(arguments: [UIScrollView.ContentInsetAdjustmentBehavior.never, .always])
+    @Test(.timeLimit(.minutes(3)), arguments: [UIScrollView.ContentInsetAdjustmentBehavior.never, .always])
     @available(iOS 26.0, *)
     func excludedBottomEdgePreservesDOMHitTesting(adjustment: UIScrollView.ContentInsetAdjustmentBehavior) async throws {
         let host = UIViewController()
@@ -228,29 +213,17 @@ struct ViewportCoordinatorTests {
             </body>
             """, in: webView)
 
-        func pageGeometry(
-            reaching expectedHeight: Double,
-            fixedButtonBottom expectedBottom: Double
-        ) async throws -> (height: Double, fixedButtonBottom: Double) {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-            var geometry = (height: 0.0, fixedButtonBottom: 0.0)
-            repeat {
-                if let values = try await webView.evaluateJavaScript("""
-                    ({ height: innerHeight, fixedButtonBottom: document.getElementById('action').getBoundingClientRect().bottom })
-                    """) as? [String: Double],
-                   let height = values["height"],
-                   let bottom = values["fixedButtonBottom"] {
-                    geometry = (height, bottom)
-                    if abs(height - expectedHeight) <= 1, abs(bottom - expectedBottom) <= 1 { return geometry }
-                }
-                await Task.yield()
-            } while ContinuousClock.now < deadline
-            return geometry
+        func pageGeometry() async throws -> (height: Double, fixedButtonBottom: Double) {
+            try await waitForStableViewport(in: webView)
+            let geometry = try await webView.evaluateJavaScript("""
+                ({ height: innerHeight, fixedButtonBottom: document.getElementById('action').getBoundingClientRect().bottom })
+                """) as? [String: Double]
+            return (try #require(geometry?["height"]), try #require(geometry?["fixedButtonBottom"]))
         }
 
         let expectedHeight = webView.bounds.height - window.safeAreaInsets.top
         let expectedButtonBottom = expectedHeight - webView.safeAreaInsets.bottom
-        let initialGeometry = try await pageGeometry(reaching: expectedHeight, fixedButtonBottom: expectedButtonBottom)
+        let initialGeometry = try await pageGeometry()
         #expect(abs(initialGeometry.height - expectedHeight) <= 1)
         #expect(abs(initialGeometry.fixedButtonBottom - expectedButtonBottom) <= 1)
         let hit = try await webView.evaluateJavaScript("document.elementFromPoint(8, \(expectedHeight - 8))?.id") as? String
@@ -260,9 +233,7 @@ struct ViewportCoordinatorTests {
         window.layoutIfNeeded()
         coordinator.update()
         let expectedButtonBottomAfterHidingTabBar = expectedHeight - webView.safeAreaInsets.bottom
-        let geometryAfterHidingTabBar = try await pageGeometry(
-            reaching: expectedHeight, fixedButtonBottom: expectedButtonBottomAfterHidingTabBar
-        )
+        let geometryAfterHidingTabBar = try await pageGeometry()
         #expect(abs(geometryAfterHidingTabBar.height - expectedHeight) <= 1)
         #expect(abs(geometryAfterHidingTabBar.fixedButtonBottom - expectedButtonBottomAfterHidingTabBar) <= 1)
     }
@@ -1508,33 +1479,33 @@ struct ViewportCoordinatorTests {
         controller.view.addSubview(webView)
         let window = makeWindow(rootViewController: controller)
         defer { window.isHidden = true; window.rootViewController = nil }
+        // With .always and viewport-fit=cover a short page can leave the initial offset
+        // outside the scroll range, so WebKit never reports a stable presentation.
         try await loadTestPage("""
             <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=\(viewportFit)">
-            <body id="ready"><div id="viewport-width" style="width:100vw;height:1px"></div></body>
+            <body style="margin:0;height:2000px"><div id="viewport-width" style="width:100vw;height:1px"></div></body>
             """, in: webView)
 
-        func pageWidthsMatch(_ expected: Double) async throws -> Bool {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-            repeat {
-                if let widths = try await webView.evaluateJavaScript(
-                    "document.getElementById('viewport-width') ? [innerWidth, document.getElementById('viewport-width').getBoundingClientRect().width] : null"
-                ) as? [Double], widths.allSatisfy({ abs($0 - expected) <= 1 }) {
-                    return true
-                }
-                await Task.yield()
-            } while ContinuousClock.now < deadline
-            return false
+        func expectPageWidths(_ expected: Double) async throws {
+            try await waitForStableViewport(in: webView)
+            let widths = try await webView.evaluateJavaScript("""
+                ({ inner: innerWidth, css: document.getElementById('viewport-width').getBoundingClientRect().width })
+                """) as? [String: Double]
+            let innerWidth = try #require(widths?["inner"])
+            let cssWidth = try #require(widths?["css"])
+            #expect(abs(innerWidth - expected) <= 1)
+            #expect(abs(cssWidth - expected) <= 1)
         }
 
         let originalWidth = webView.bounds.width
-        #expect(try await pageWidthsMatch(originalWidth))
+        try await expectPageWidths(originalWidth)
         let coordinator = ViewportCoordinator(webView: webView)
         coordinator.additionalObscuredContentInsets.right = 100
         let reducedWidth = webView.bounds.inset(by: try appliedObscuredInsets(of: webView)).width
         #expect(reducedWidth < originalWidth)
-        #expect(try await pageWidthsMatch(reducedWidth))
+        try await expectPageWidths(reducedWidth)
         coordinator.invalidate()
-        #expect(try await pageWidthsMatch(originalWidth))
+        try await expectPageWidths(originalWidth)
     }
 
     @Test
@@ -2179,6 +2150,23 @@ private final class TestInputBoundsSPIObject: NSObject {
 
     @objc(_inputViewBoundsInWindow)
     func inputViewBoundsInWindow() -> CGRect { boundsInWindow }
+}
+
+@MainActor
+private func waitForStableViewport(in webView: WKWebView) async throws {
+    // WebKit can deliver a visible rect update before the new insets reach the rendered page.
+    typealias Completion = @convention(block) () -> Void
+    let afterUpdate = try ABIRuntime.shared.object(webView).resolveAndWait(
+        .objc(.method(
+            "_doAfterNextVisibleContentRectAndStablePresentationUpdate:",
+            as: ((@escaping Completion) -> Void).self
+        ))
+    )
+    let update = XCTestExpectation(description: "WebKit presented the updated viewport")
+    let completion: Completion = { update.fulfill() }
+    try unsafe afterUpdate.unsafeInvoke(completion)
+    let result = await XCTWaiter.fulfillment(of: [update], timeout: 10)
+    try #require(result == .completed)
 }
 
 @MainActor

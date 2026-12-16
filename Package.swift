@@ -30,7 +30,10 @@ let package = Package(
         ),
         .testTarget(
             name: "WKViewportCoordinatorTests",
-            dependencies: ["WKViewportCoordinator"],
+            dependencies: [
+                "WKViewportCoordinator",
+                .product(name: "ABIBridge", package: "ABIBridge"),
+            ],
             swiftSettings: strictSwiftSettings
         ),
     ]
