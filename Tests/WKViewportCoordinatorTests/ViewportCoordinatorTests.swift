@@ -10,8 +10,7 @@ import XCTest
 @MainActor
 struct ViewportCoordinatorTests {
     @Test(.timeLimit(.minutes(1)))
-    @available(iOS 26.0, *)
-    func coordinationPreservesConfiguredViewportUnitsAndTheirUpdates() async throws {
+    func viewportUnitsFollowLayoutAndRestoreTheLatestInsetsOnInvalidation() async throws {
         let controller = UIViewController()
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -68,17 +67,27 @@ struct ViewportCoordinatorTests {
         let coordinator = ViewportCoordinator(webView: webView)
         defer { coordinator.invalidate() }
         coordinator.additionalObscuredContentInsets.right = 40
-        let width = webView.bounds.inset(by: webView.obscuredContentInsets).width
-        try await expectUnits([width, 400, 150, 380, 110, 300])
+        let layout = webView.bounds.inset(by: try appliedObscuredInsets(of: webView))
+        let initialUnits: [Double]
+        let updatedUnits: [Double]
+        if #available(iOS 26.0, *) {
+            initialUnits = [layout.width, 400, 150, 380, 110, 300]
+            updatedUnits = [layout.width, 400, 140, 370, 90, 270]
+        } else {
+            // The legacy layout override gives all three viewports the same size until invalidation.
+            initialUnits = [layout.width, layout.height, layout.width, layout.height, layout.width, layout.height]
+            updatedUnits = initialUnits
+        }
+        try await expectUnits(initialUnits)
         webView.setNeedsLayout()
         webView.layoutIfNeeded()
-        try await expectUnits([width, 400, 150, 380, 110, 300])
+        try await expectUnits(initialUnits)
 
         webView.setMinimumViewportInset(
             UIEdgeInsets(top: 30, left: 0, bottom: 0, right: 250),
             maximumViewportInset: UIEdgeInsets(top: 100, left: 0, bottom: 30, right: 300)
         )
-        try await expectUnits([width, 400, 140, 370, 90, 270])
+        try await expectUnits(updatedUnits)
         coordinator.invalidate()
         try await expectUnits([390, 400, 140, 370, 90, 270])
         webView.frame.size.width = 350
@@ -135,7 +144,6 @@ struct ViewportCoordinatorTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    @available(iOS 26.0, *)
     func pageStaysWithinAnUnobscuredWidthThatWebKitWouldRoundUp() async throws {
         let controller = UIViewController()
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
@@ -428,7 +436,6 @@ struct ViewportCoordinatorTests {
     }
 
     @Test
-    @available(iOS 26.0, *)
     func refreshInsetSurvivesViewportUpdatesAndInvalidation() throws {
         let controller = UIViewController()
         let webView = WKWebView(frame: .zero)
@@ -593,7 +600,6 @@ struct ViewportCoordinatorTests {
     }
 
     @Test
-    @available(iOS 26.0, *)
     func navigationBarObscurationCanChangeWithoutChangingOtherViewportOptions() throws {
         let hostViewController = UIViewController()
         let webView = WKWebView(frame: .zero)
@@ -611,10 +617,12 @@ struct ViewportCoordinatorTests {
         let coordinator = ViewportCoordinator(webView: webView, hostViewController: hostViewController)
         defer { coordinator.invalidate() }
         coordinator.additionalObscuredContentInsets = UIEdgeInsets(top: 7, left: 3, bottom: 11, right: 5)
-        webView.scrollView.topEdgeEffect.isHidden = true
-        webView.scrollView.topEdgeEffect.style = .hard
-        webView.scrollView.bottomEdgeEffect.isHidden = false
-        webView.scrollView.bottomEdgeEffect.style = .soft
+        if #available(iOS 26.0, *) {
+            webView.scrollView.topEdgeEffect.isHidden = true
+            webView.scrollView.topEdgeEffect.style = .hard
+            webView.scrollView.bottomEdgeEffect.isHidden = false
+            webView.scrollView.bottomEdgeEffect.style = .soft
+        }
         let included = try #require(coordinator.resolvedMetricsForTesting)
         #expect(coordinator.includesNavigationBar)
         #expect(included.obscuredInsets.top > included.viewportSafeAreaInsets.top + 7)
@@ -623,7 +631,7 @@ struct ViewportCoordinatorTests {
         let excluded = try #require(coordinator.resolvedMetricsForTesting)
         let barFrame = webView.convert(navigationController.navigationBar.bounds, from: navigationController.navigationBar)
         #expect(included.obscuredInsets.top - excluded.obscuredInsets.top == webView.bounds.intersection(barFrame).height)
-        #expect(webView.obscuredContentInsets == excluded.obscuredInsets)
+        #expect(try appliedObscuredInsets(of: webView) == excluded.obscuredInsets)
         #expect(webView.scrollView.contentInset == excluded.obscuredInsets)
         #expect(webView.scrollView.adjustedContentInset == excluded.obscuredInsets)
         #expect(excluded.obscuredInsets.left == included.obscuredInsets.left)
@@ -638,7 +646,7 @@ struct ViewportCoordinatorTests {
             let updated = try #require(coordinator.resolvedMetricsForTesting)
             let expectedTop = hidden ? updated.viewportSafeAreaInsets.top + 7 : excluded.obscuredInsets.top
             #expect(updated.obscuredInsets.top == expectedTop)
-            #expect(webView.obscuredContentInsets.top == expectedTop)
+            #expect(try appliedObscuredInsets(of: webView).top == expectedTop)
             #expect(webView.scrollView.adjustedContentInset.top == expectedTop)
         }
 
@@ -646,10 +654,12 @@ struct ViewportCoordinatorTests {
         let restored = try #require(coordinator.resolvedMetricsForTesting)
         #expect(restored.obscuredInsets == included.obscuredInsets)
         #expect(webView.scrollView.contentInsetAdjustmentBehavior == .never)
-        #expect(webView.scrollView.topEdgeEffect.isHidden)
-        #expect(webView.scrollView.topEdgeEffect.style == .hard)
-        #expect(webView.scrollView.bottomEdgeEffect.isHidden == false)
-        #expect(webView.scrollView.bottomEdgeEffect.style == .soft)
+        if #available(iOS 26.0, *) {
+            #expect(webView.scrollView.topEdgeEffect.isHidden)
+            #expect(webView.scrollView.topEdgeEffect.style == .hard)
+            #expect(webView.scrollView.bottomEdgeEffect.isHidden == false)
+            #expect(webView.scrollView.bottomEdgeEffect.style == .soft)
+        }
     }
 
     @Test
@@ -1057,8 +1067,7 @@ struct ViewportCoordinatorTests {
     }
 
     @Test
-    @available(iOS 26.0, *)
-    func modernNeverInsetsAreReleasedWhenAutomaticAdjustmentResumes() throws {
+    func neverInsetsAreReleasedWhenAutomaticAdjustmentResumes() throws {
         let hostViewController = UIViewController()
         let webView = WKWebView(frame: .zero)
         attach(webView, to: hostViewController.view)
@@ -1092,17 +1101,20 @@ struct ViewportCoordinatorTests {
 
         webView.scrollView.contentInsetAdjustmentBehavior = .always
         coordinator.update()
-        #expect(webView.scrollView.contentInset == customInset)
+        var automaticInset = customInset
+        if #unavailable(iOS 26.0) {
+            // The legacy fallback still supplies the inset beyond the safe area.
+            automaticInset.top += 12
+        }
+        #expect(webView.scrollView.contentInset == automaticInset)
         #expect(webView.scrollView.contentInsetAdjustmentBehavior == .always)
 
-        webView.scrollView.contentInset = customInset
         coordinator.invalidate()
         #expect(webView.scrollView.contentInset == customInset)
     }
 
     @Test(arguments: [false, true])
-    @available(iOS 26.0, *)
-    func modernNeverInsetsSurviveDetachmentAndResetOnInvalidate(changeAdjustmentWhileDetached: Bool) throws {
+    func neverInsetsSurviveDetachmentAndResetOnInvalidate(changeAdjustmentWhileDetached: Bool) throws {
         let hostViewController = UIViewController()
         let webView = WKWebView(frame: .zero)
         let constraints = attach(webView, to: hostViewController.view)
@@ -1126,15 +1138,15 @@ struct ViewportCoordinatorTests {
             coordinator.update()
         }
         #expect(webView.scrollView.contentInset == managedInset)
-        #expect(webView.obscuredContentInsets == managedInset)
+        #expect(try appliedObscuredInsets(of: webView) == managedInset)
 
         coordinator.invalidate()
         #expect(webView.scrollView.contentInset == .zero)
-        #expect(webView.obscuredContentInsets == .zero)
+        #expect(try appliedObscuredInsets(of: webView) == .zero)
     }
 
     @Test
-    func neverInsetsFollowKeyboardAndAccessoryGeometry() {
+    func neverInsetsFollowKeyboardAndAccessoryGeometry() throws {
         let hostViewController = UIViewController()
         let webView = InputAccessoryReportingWebView(frame: .zero)
         attach(webView, to: hostViewController.view)
@@ -1148,11 +1160,9 @@ struct ViewportCoordinatorTests {
         let coordinator = ViewportCoordinator(webView: webView)
         defer { coordinator.invalidate() }
         let baseline = webView.scrollView.contentInset
-        func expectBottomInset(_ height: CGFloat) {
+        func expectBottomInset(_ height: CGFloat) throws {
             #expect(webView.scrollView.adjustedContentInset.bottom == height)
-            if #available(iOS 26.0, *) {
-                #expect(webView.scrollView.contentInset == webView.obscuredContentInsets)
-            }
+            #expect(try appliedObscuredInsets(of: webView) == webView.scrollView.contentInset)
         }
 
         let keyboardFrame = window.convert(
@@ -1164,13 +1174,13 @@ struct ViewportCoordinatorTests {
             object: nil,
             userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: keyboardFrame)]
         )
-        expectBottomInset(260)
+        try expectBottomInset(260)
 
         webView.reportedInputViewBoundsInWindow = CGRect(
             x: 0, y: window.bounds.maxY - 304, width: window.bounds.width, height: 304
         )
         coordinator.update()
-        expectBottomInset(304)
+        try expectBottomInset(304)
 
         webView.reportedInputViewBoundsInWindow = .null
         NotificationCenter.default.post(
@@ -1179,7 +1189,7 @@ struct ViewportCoordinatorTests {
             userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: keyboardFrame)]
         )
         #expect(webView.scrollView.contentInset == baseline)
-        expectBottomInset(baseline.bottom)
+        try expectBottomInset(baseline.bottom)
     }
 
     @Test
@@ -1524,7 +1534,6 @@ struct ViewportCoordinatorTests {
     }
 
     @Test(arguments: [UIScrollView.ContentInsetAdjustmentBehavior.never, .always], ["auto", "cover"])
-    @available(iOS 26.0, *)
     func invalidationRestoresTheWebPageLayoutWidth(
         adjustment: UIScrollView.ContentInsetAdjustmentBehavior,
         viewportFit: String
@@ -1557,7 +1566,7 @@ struct ViewportCoordinatorTests {
         #expect(try await pageWidthsMatch(originalWidth))
         let coordinator = ViewportCoordinator(webView: webView)
         coordinator.additionalObscuredContentInsets.right = 100
-        let reducedWidth = webView.bounds.inset(by: webView.obscuredContentInsets).width
+        let reducedWidth = webView.bounds.inset(by: try appliedObscuredInsets(of: webView)).width
         #expect(reducedWidth < originalWidth)
         #expect(try await pageWidthsMatch(reducedWidth))
         coordinator.invalidate()
@@ -1616,7 +1625,6 @@ struct ViewportCoordinatorTests {
     }
 
     @Test
-    @available(iOS 26.0, *)
     func coordinatorReappliesViewportWhenNavigationStateChangesWithoutGeometryChange() throws {
         let hostViewController = UIViewController()
         let webView = WKWebView(frame: .zero)
@@ -1875,8 +1883,7 @@ struct ViewportCoordinatorTests {
     }
 
     @Test
-    @available(iOS 26.0, *)
-    func coordinatorKeepsAppliedObscuredInsetsUntilInvalidateWhenWebViewDetaches() {
+    func coordinatorKeepsAppliedObscuredInsetsUntilInvalidateWhenWebViewDetaches() throws {
         let hostViewController = UIViewController()
         let webView = WKWebView(frame: .zero)
         let constraints = attach(webView, to: hostViewController.view)
@@ -1889,18 +1896,19 @@ struct ViewportCoordinatorTests {
 
         let coordinator = ViewportCoordinator(webView: webView)
         coordinator.additionalObscuredContentInsets.top = 12
-        #expect(webView.obscuredContentInsets.top > 0)
+        let attachedInsets = try appliedObscuredInsets(of: webView)
+        #expect(attachedInsets.top > 0)
 
         NSLayoutConstraint.deactivate(constraints)
         let orphanContainer = UIView()
         attach(webView, to: orphanContainer)
         coordinator.update()
 
-        #expect(webView.obscuredContentInsets.top > 0)
+        #expect(try appliedObscuredInsets(of: webView) == attachedInsets)
         #expect(hostViewController.contentScrollView(for: .top) == nil)
         #expect(coordinator.observationSuperviewForTesting == nil)
         coordinator.invalidate()
-        #expect(webView.obscuredContentInsets == .zero)
+        #expect(try appliedObscuredInsets(of: webView) == .zero)
     }
 
     @Test
@@ -1963,8 +1971,7 @@ struct ViewportCoordinatorTests {
     }
 
     @Test(arguments: [false, true])
-    @available(iOS 26.0, *)
-    func coordinatorDeinitClearsAppliedViewportStateWithoutExplicitInvalidate(usesManualInsets: Bool) {
+    func coordinatorDeinitClearsAppliedViewportStateWithoutExplicitInvalidate(usesManualInsets: Bool) throws {
         let hostViewController = UIViewController()
         let webView = WKWebView(frame: .zero)
         webView.scrollView.contentInsetAdjustmentBehavior = usesManualInsets ? .never : .always
@@ -1979,17 +1986,18 @@ struct ViewportCoordinatorTests {
         weak var releasedCoordinator: ViewportCoordinator?
         do {
             let coordinator = ViewportCoordinator(webView: webView)
-        coordinator.additionalObscuredContentInsets.top = 12
+            coordinator.additionalObscuredContentInsets.top = 12
             releasedCoordinator = coordinator
-            #expect(webView.obscuredContentInsets.top > 0)
+            let appliedInsets = try appliedObscuredInsets(of: webView)
+            #expect(appliedInsets.top > 0)
             if usesManualInsets {
-                #expect(webView.scrollView.contentInset == webView.obscuredContentInsets)
+                #expect(webView.scrollView.contentInset == appliedInsets)
             }
             #expect(hostViewController.contentScrollView(for: .top) === webView.scrollView)
         }
 
         #expect(releasedCoordinator == nil)
-        #expect(webView.obscuredContentInsets == .zero)
+        #expect(try appliedObscuredInsets(of: webView) == .zero)
         #expect(webView.scrollView.contentInset == .zero)
         #expect(hostViewController.contentScrollView(for: .top) == nil)
         #expect(hostViewController.contentScrollView(for: .bottom) == nil)
@@ -2230,6 +2238,16 @@ private final class TestNavigationCompletionDelegate: NSObject, WKNavigationDele
         self.continuation = nil
         continuation?.resume(with: result)
     }
+}
+
+@MainActor
+private func appliedObscuredInsets(of webView: WKWebView) throws -> UIEdgeInsets {
+    if #available(iOS 26.0, *) {
+        return webView.obscuredContentInsets
+    }
+    let key = "_obscuredInsets"
+    try #require(webView.responds(to: NSSelectorFromString(key)))
+    return try #require((webView.value(forKey: key) as? NSValue)?.uiEdgeInsetsValue)
 }
 
 @MainActor
