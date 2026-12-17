@@ -47,17 +47,17 @@ let coordinator = ViewportCoordinator(
 )
 ```
 
-Call `update()` from the web view's layout, hierarchy, and safe-area callbacks. Call `invalidate()` when you want to stop coordination. See [Adding a web view](https://lynnswap.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/addingawebview) for the callbacks and lifetime rules.
+Call `update()` from the web view's layout, hierarchy, and safe-area callbacks. Call `invalidate()` when you want to stop coordination. See [Adding a web view](https://lynns-lab.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/addingawebview) for the callbacks and lifetime rules.
 
 ## Documentation
 
-The [DocC guides and API reference](https://lynnswap.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/) cover:
+The [DocC guides and API reference](https://lynns-lab.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/) cover:
 
-- [Adding a web view](https://lynnswap.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/addingawebview)
-- [Configuring the layout](https://lynnswap.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/configuringthelayout), including custom overlays and drawing behind native bars
-- [Migrating from v0.9.x](https://lynnswap.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/migratingfrom09)
+- [Adding a web view](https://lynns-lab.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/addingawebview)
+- [Configuring the layout](https://lynns-lab.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/configuringthelayout), including custom overlays and drawing behind native bars
+- [Migrating from v0.9.x](https://lynns-lab.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/migratingfrom09)
 
-The package uses undocumented WebKit APIs internally. See the compatibility notes in [Adding a web view](https://lynnswap.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/addingawebview).
+The package uses undocumented WebKit APIs internally. See the compatibility notes in [Adding a web view](https://lynns-lab.github.io/WKViewportCoordinator/documentation/wkviewportcoordinator/addingawebview).
 
 ## Testing
 
